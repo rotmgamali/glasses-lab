@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mrbd-web-app-capable" content="yes">
+<meta name="application-name" content="Glasses Lab">
+<meta name="description" content="Checks what these glasses can do.">
+<title>Glasses Lab</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#000;color:#fff;font:500 26px/1.35 system-ui,sans-serif}
+main{max-width:600px;min-height:100vh;margin:0 auto;padding:32px 36px}
+h1{font-size:34px;margin:0 0 18px}
+p{margin:0 0 16px}
+button,input{font:inherit;color:#fff;background:#16202c;border:2px solid #3d5168;border-radius:18px;padding:14px 20px;width:100%;text-align:left;margin:0 0 12px;display:block}
+button span{float:right;color:#9fb4c9}
+button span.ok{color:#6df0a3} button span.no{color:#ff9b8a}
+:focus{outline:5px solid #6cc4ff;outline-offset:2px}
+#out{white-space:pre-line;color:#cfe3f5;min-height:70px}
+#pad{height:230px;border:2px solid #3d5168;border-radius:18px;position:relative;touch-action:none;margin-bottom:12px}
+#dot{position:absolute;width:34px;height:34px;border-radius:50%;background:#6cc4ff;left:calc(50% - 17px);top:98px}
+video,canvas{display:block;height:270px;max-width:100%;margin:0 auto 12px;border-radius:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="home"><h1>Glasses Lab</h1><div id="list"></div></main>
+<main id="test" hidden><h1 id="title"></h1><p id="out" aria-live="polite"></p><div id="stage"></div></main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('lab.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('lab.' + k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+const results = store.get('results', {});
+let cleanup = [];           // undone whenever a test closes or the page hides
+let opened = 0;             // guards against an answer arriving after its test closed
+const say = t => { $('out').textContent = t; };
+const mark = (id, ok, note) => { results[id] = { ok, note: String(note).slice(0, 80) }; store.set('results', results); };
+const el = (tag, props = {}) => $('stage').appendChild(Object.assign(document.createElement(tag), props));
+const btn = (text, onclick) => el('button', { type: 'button', textContent: text, onclick });
+const fail = (id, e) => { const m = e.name ? e.name + ': ' + e.message : String(e); mark(id, false, m); say('Did not work.\n' + m); };
+const listen = (t, ev, fn) => { t.addEventListener(ev, fn); cleanup.push(() => t.removeEventListener(ev, fn)); };
+function stopAll() { cleanup.splice(0).forEach(f => { try { f(); } catch {} }); }
+
+async function capture(id, want) {
+  const mine = opened;
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser offers no camera or microphone');
+  const stream = await navigator.mediaDevices.getUserMedia(want);
+  const stop = () => stream.getTracks().forEach(t => t.stop());
+  if (mine !== opened || document.hidden) { stop(); throw new Error('Closed before it started'); }
+  cleanup.push(stop);
+  return stream;
+}
+
+const tests = {
+  keys: ['Swipes and pinch', () => {
+    say('Swipe in each direction, then pinch on the button.');
+    const seen = new Set();
+    btn('Pinch here', () => { seen.add('Pinch'); show(); });
+    const show = () => { say('Seen: ' + [...seen].join(', ')); mark('keys', seen.has('Pinch') && seen.size > 2, [...seen].join(' ')); };
+    listen(window, 'keydown', e => { seen.add(e.key); show(); });
+  }],
+  drag: ['Pinch and drag', () => {
+    say('Pinch, hold, and move your hand. The dot should follow.');
+    const pad = el('div', { id: 'pad', tabIndex: 0 }), dot = pad.appendChild(Object.assign(document.createElement('div'), { id: 'dot' }));
+    let from = null, moves = 0, x = 0, y = 0;
+    listen(window, 'pointerdown', e => { from = [e.clientX - x, e.clientY - y]; });
+    listen(window, 'pointermove', e => {
+      if (!from) return;
+      x = Math.max(-240, Math.min(240, e.clientX - from[0])); y = Math.max(-95, Math.min(95, e.clientY - from[1]));
+      dot.style.transform = `translate(${x}px,${y}px)`; moves++;
+    });
+    const end = () => { if (from) { from = null; say('Moves felt: ' + moves + ' (' + Math.round(x) + ', ' + Math.round(y) + ')'); mark('drag', moves > 3, moves + ' moves'); } };
+    listen(window, 'pointerup', end); listen(window, 'pointercancel', end);
+  }],
+  words: ['Speak or write words', () => {
+    say('Pinch the box, then dictate or write.');
+    const box = el('input', { type: 'text', placeholder: 'Your words' });
+    box.addEventListener('change', () => { say('It heard ' + box.value.length + ' characters:\n' + box.value); mark('words', box.value.length > 0, box.value.length + ' characters'); });
+  }],
+  voice: ['Read aloud', () => {
+    say('Pinch, and listen.');
+    btn('Say something', () => {
+      if (!('speechSynthesis' in window)) return fail('voice', new Error('No speech here'));
+      const u = new SpeechSynthesisUtterance('Hello. Your own software is running on your glasses.');
+      u.onend = () => { say('Finished speaking. Did you hear it?'); mark('voice', true, 'finished speaking'); };
+      u.onerror = e => fail('voice', new Error(e.error));
+      speechSynthesis.cancel(); speechSynthesis.speak(u); say('Speaking...');
+    });
+    cleanup.push(() => window.speechSynthesis?.cancel());
+  }],
+  camera: ['Camera', () => {
+    say('The picture stays on the glasses. Nothing is sent or saved.');
+    const go = btn('Start camera', async () => {
+      go.disabled = true;
+      try {
+        say('Asking...');
+        const stream = await capture('camera', { video: { width: { ideal: 720 }, height: { ideal: 1280 } } });
+        const v = el('video', { muted: true, playsInline: true, autoplay: true, srcObject: stream });
+        await v.play();
+        say('Camera is on.');
+        go.hidden = true;
+        btn('Take a still', function () {
+          const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
+          c.getContext('2d').drawImage(v, 0, 0);
+          c.toBlob(b => {
+            if (!b) return fail('camera', new Error('No picture came out'));
+            const note = c.width + 'x' + c.height + ', ' + Math.round(b.size / 1024) + ' KB';
+            mark('camera', true, note); say('Still taken: ' + note + '. Camera is off.');
+            stream.getTracks().forEach(t => t.stop()); v.replaceWith(c); this.hidden = true;
+          }, 'image/jpeg', 0.85);
+        }).focus();
+      } catch (e) { go.disabled = false; fail('camera', e); }
+    });
+  }],
+  mic: ['Microphone', () => {
+    say('Measures loudness for 5 seconds. No sound is kept.');
+    const go = btn('Start microphone', async () => {
+      go.disabled = true;
+      try {
+        say('Asking...');
+        const stream = await capture('mic', { audio: true });
+        const ctx = new AudioContext(); cleanup.push(() => ctx.close());
+        const an = ctx.createAnalyser(); ctx.createMediaStreamSource(stream).connect(an); await ctx.resume();
+        const buf = new Float32Array(an.fftSize); let peak = 0; const t0 = Date.now();
+        const timer = setInterval(() => {
+          an.getFloatTimeDomainData(buf); const now = Math.max(...buf.map(Math.abs)); peak = Math.max(peak, now);
+          say('Talk now\n' + '|'.repeat(Math.round(now * 40)));
+          if (Date.now() - t0 > 5000) {
+            clearInterval(timer); stream.getTracks().forEach(t => t.stop()); go.disabled = false;
+            mark('mic', peak > 0.01, 'peak ' + peak.toFixed(2)); say('Microphone is off. Loudest: ' + peak.toFixed(2));
+          }
+        }, 100);
+        cleanup.push(() => clearInterval(timer));
+      } catch (e) { go.disabled = false; fail('mic', e); }
+    });
+  }],
+  head: ['Head movement', () => {
+    say('Pinch start, then look around.');
+    btn('Start', async () => {
+      try {
+        const ask = window.DeviceOrientationEvent?.requestPermission;
+        if (ask && await ask.call(DeviceOrientationEvent) !== 'granted') throw new Error('Not allowed');
+        let n = 0; say('Waiting for movement...');
+        listen(window, 'deviceorientation', e => {
+          if (e.alpha == null && e.beta == null) return;
+          n++; say(`Turn ${Math.round(e.alpha ?? 0)}  Nod ${Math.round(e.beta ?? 0)}  Tilt ${Math.round(e.gamma ?? 0)}`);
+          if (n === 10) mark('head', true, 'readings arrive');
+        });
+        const t = setTimeout(() => { if (!n) fail('head', new Error('No readings in 5 seconds')); }, 5000);
+        cleanup.push(() => clearTimeout(t));
+      } catch (e) { fail('head', e); }
+    });
+  }],
+  wrist: ['Wrist movement', () => {
+    say('Pinch start, then turn your wrist.');
+    btn('Start', () => {
+      try {
+        if (!('RelativeOrientationSensor' in window)) throw new Error('No wrist sensor offered');
+        const s = new RelativeOrientationSensor({ frequency: 30 }); let n = 0;
+        s.onreading = () => { say('Wrist: ' + s.quaternion.map(q => q.toFixed(2)).join('  ')); if (++n === 10) mark('wrist', true, 'readings arrive'); };
+        s.onerror = e => fail('wrist', e.error); s.start(); cleanup.push(() => s.stop());
+      } catch (e) { fail('wrist', e); }
+    });
+  }],
+  place: ['Location', () => {
+    say('Only the accuracy is shown.');
+    btn('Find me', () => {
+      if (!navigator.geolocation) return fail('place', new Error('No location here'));
+      say('Asking...'); const mine = opened;
+      navigator.geolocation.getCurrentPosition(
+        p => { const m = 'within ' + Math.round(p.coords.accuracy) + ' m'; mark('place', true, m); if (mine === opened) say('Found you, ' + m); },
+        e => { const x = new Error(e.message || 'code ' + e.code); if (mine === opened) fail('place', x); else mark('place', false, x.message); }, { timeout: 15000 });
+    });
+  }],
+  sleep: ['Sleep and return', () => {
+    const show = () => {
+      const s = store.get('sleep', null);
+      say(s ? `Longest pause: ${Math.round(s.gap / 1000)} s\nTimes hidden: ${s.hidden}\nTimes the page was loaded: ${s.loads}` : 'Pinch start. Let the screen go dark for a minute, then come back here.');
+      if (s && s.gap > 3000) mark('sleep', true, `pause ${Math.round(s.gap / 1000)}s, hidden ${s.hidden}, loads ${s.loads}`);
+    };
+    show(); const t = setInterval(show, 1000); cleanup.push(() => clearInterval(t));
+    btn('Start again', () => { store.set('sleep', { gap: 0, hidden: 0, loads: 1, last: Date.now() }); show(); });
+  }],
+  device: ['Screen and system', async () => {
+    const lines = [`Screen ${innerWidth}x${innerHeight} at ${devicePixelRatio}x`, `Saved data: ${store.set('probe', 1) ? 'works' : 'refused'}`];
+    document.cookie = 'lab=1; max-age=31536000; Secure; SameSite=Strict; path=/';
+    lines.push('Cookies: ' + (document.cookie.includes('lab=1') ? 'work' : 'refused'));
+    lines.push('Live connection: ' + ('WebSocket' in window ? 'offered' : 'missing') + ', offline: ' + ('serviceWorker' in navigator ? 'offered' : 'missing'));
+    const mine = opened;
+    try { lines.push('Battery ' + Math.round((await Promise.race([navigator.getBattery(), new Promise((_, no) => setTimeout(no, 1500))])).level * 100) + '%'); } catch { lines.push('Battery: not offered'); }
+    lines.push('Browser ' + (navigator.userAgent.match(/Chrom\w*\/\d+/)?.[0] ?? 'unknown'));
+    mark('device', true, lines.slice(0, 3).join('; ')); if (mine === opened) say(lines.join('\n'));
+  }],
+};
+
+// A one-second heartbeat, kept across launches once "Sleep and return" is started.
+function beat(why) {
+  const s = store.get('sleep', null); if (!s) return;
+  const now = Date.now(); s.gap = Math.max(s.gap, now - s.last); s.last = now;
+  if (why === 'hidden') s.hidden++; if (why === 'load') s.loads++;
+  store.set('sleep', s);
+}
+beat('load'); setInterval(beat, 1000);
+
+function home(focusId) {
+  stopAll(); opened++; $('test').hidden = true; $('home').hidden = false; $('list').replaceChildren();
+  for (const [id, [name]] of Object.entries(tests)) {
+    const r = results[id], b = document.createElement('button'), s = document.createElement('span');
+    b.type = 'button'; b.textContent = name; s.textContent = r ? (r.ok ? 'Works' : 'No') : ''; s.className = r ? (r.ok ? 'ok' : 'no') : '';
+    b.append(s); b.onclick = () => { history.pushState({ id }, ''); open(id); }; $('list').append(b);
+    if (id === focusId) b.focus();
+  }
+  const all = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Show all results', onclick: () => { history.pushState({ id: 'all' }, ''); open('all'); } });
+  $('list').append(all); if (!focusId || focusId === 'all') (focusId ? all : $('list').firstChild).focus();
+}
+let current = null;
+function open(id) {
+  stopAll(); opened++; current = id; $('home').hidden = true; $('test').hidden = false; $('stage').replaceChildren(); scrollTo(0, 0); say('Checking...');
+  if (id === 'all') { $('title').textContent = 'Results'; say(Object.entries(tests).map(([k, [n]]) => `${n}: ${results[k] ? (results[k].ok ? 'yes, ' : 'NO, ') + results[k].note : 'not tried'}`).join('\n')); }
+  else { $('title').textContent = tests[id][0]; tests[id][1](); }
+  btn('Back', () => history.back());
+  $('stage').querySelector('button,input,[tabindex]').focus();
+}
+addEventListener('popstate', e => { const id = e.state?.id; id && (id === 'all' || tests[id]) ? open(id) : home(current); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { beat('hidden'); if (['camera', 'mic'].includes(current) && !$('test').hidden) stopAll(); }
+  else { beat(); if (['camera', 'mic'].includes(current) && !$('test').hidden) open(current); }
+});
+addEventListener('pagehide', stopAll);
+history.replaceState(null, ''); home();
+</script>
+</body>
+</html>
