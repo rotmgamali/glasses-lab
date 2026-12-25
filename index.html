@@ -19,8 +19,6 @@ button span{float:right;color:#9fb4c9}
 button span.ok{color:#6df0a3} button span.no{color:#ff9b8a}
 :focus{outline:5px solid #6cc4ff;outline-offset:2px}
 #out{white-space:pre-line;color:#cfe3f5;min-height:70px}
-#pad{height:230px;border:2px solid #3d5168;border-radius:18px;position:relative;touch-action:none;margin-bottom:12px}
-#dot{position:absolute;width:34px;height:34px;border-radius:50%;background:#6cc4ff;left:calc(50% - 17px);top:98px}
 video,canvas{display:block;height:270px;max-width:100%;margin:0 auto 12px;border-radius:14px}
 [hidden]{display:none!important}
 </style>
@@ -64,19 +62,7 @@ const tests = {
     const show = () => { say('Seen: ' + [...seen].join(', ')); mark('keys', seen.has('Pinch') && seen.size > 2, [...seen].join(' ')); };
     listen(window, 'keydown', e => { seen.add(e.key); show(); });
   }],
-  drag: ['Pinch and drag', () => {
-    say('Pinch, hold, and move your hand. The dot should follow.');
-    const pad = el('div', { id: 'pad', tabIndex: 0 }), dot = pad.appendChild(Object.assign(document.createElement('div'), { id: 'dot' }));
-    let from = null, moves = 0, x = 0, y = 0;
-    listen(window, 'pointerdown', e => { from = [e.clientX - x, e.clientY - y]; });
-    listen(window, 'pointermove', e => {
-      if (!from) return;
-      x = Math.max(-240, Math.min(240, e.clientX - from[0])); y = Math.max(-95, Math.min(95, e.clientY - from[1]));
-      dot.style.transform = `translate(${x}px,${y}px)`; moves++;
-    });
-    const end = () => { if (from) { from = null; say('Moves felt: ' + moves + ' (' + Math.round(x) + ', ' + Math.round(y) + ')'); mark('drag', moves > 3, moves + ' moves'); } };
-    listen(window, 'pointerup', end); listen(window, 'pointercancel', end);
-  }],
+  drag: ['Pinch and drag', () => { location.href = 'drag.html'; }], // its own page: the glasses send drags only to a page that asks at load
   words: ['Speak or write words', () => {
     say('Pinch the box, then dictate or write.');
     const box = el('input', { type: 'text', placeholder: 'Your words' });
@@ -212,7 +198,7 @@ function home(focusId) {
   for (const [id, [name]] of Object.entries(tests)) {
     const r = results[id], b = document.createElement('button'), s = document.createElement('span');
     b.type = 'button'; b.textContent = name; s.textContent = r ? (r.ok ? 'Works' : 'No') : ''; s.className = r ? (r.ok ? 'ok' : 'no') : '';
-    b.append(s); b.onclick = () => { history.pushState({ id }, ''); open(id); }; $('list').append(b);
+    b.append(s); b.onclick = () => { if (id === 'drag') return tests.drag[1](); history.pushState({ id }, ''); open(id); }; $('list').append(b);
     if (id === focusId) b.focus();
   }
   const all = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Show all results', onclick: () => { history.pushState({ id: 'all' }, ''); open('all'); } });
