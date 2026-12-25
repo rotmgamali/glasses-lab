@@ -5,7 +5,7 @@
 <title>Pinch and drag</title>
 <style>
 /* The glasses read this once, at load, on body only: it asks for the drag stream. */
-body{touch-action:none}
+html,body{touch-action:none}
 *{box-sizing:border-box}
 html,body{margin:0;background:#000;color:#fff;font:500 26px/1.35 system-ui,sans-serif;overflow:hidden}
 main{max-width:600px;height:100vh;margin:0 auto;padding:28px 36px}
@@ -16,29 +16,39 @@ h1{font-size:34px;margin:0 0 10px}#out{margin:0 0 14px;min-height:70px;color:#cf
 a{display:block;margin-top:14px;padding:12px 20px;color:#fff;background:#16202c;border:2px solid #3d5168;border-radius:18px;text-decoration:none}
 a:focus{outline:5px solid #6cc4ff;outline-offset:2px}
 </style></head><body><main>
-<h1>Pinch and drag</h1><p id="out">Pinch and hold, then move your hand. The dot should follow and turn green.</p>
+<h1>Pinch and drag 3</h1><p id="out">Pinch and hold, then move your hand. The dot should follow and turn green.</p>
 <div id="pad"><div id="dot"></div></div><a href="./" id="back">Back</a></main>
 <script>
 'use strict';
 const dot = document.getElementById('dot'), out = document.getElementById('out'), back = document.getElementById('back');
-let from = null, moves = 0, x = 0, y = 0;
+const GAIN = 2; // the glasses send small relative steps
+let held = false, x = 0, y = 0, lx = 0, ly = 0;
+const n = { down: 0, move: 0, up: 0, cancel: 0, key: 0 };
 const clamp = (v, m) => Math.max(-m, Math.min(m, v));
-addEventListener('pointerdown', e => { from = { px: e.clientX, py: e.clientY, x, y }; dot.classList.add('held'); out.textContent = 'Holding...'; });
+const show = () => { out.textContent = (held ? 'Holding. ' : '') + `Down ${n.down}, moves ${n.move}, up ${n.up}, cancelled ${n.cancel}, keys ${n.key}`; };
+addEventListener('pointerdown', e => {
+  n.down++; held = true; lx = e.clientX; ly = e.clientY; dot.classList.add('held');
+  try { document.body.setPointerCapture(e.pointerId); } catch {}
+  show();
+});
 addEventListener('pointermove', e => {
-  if (!from) return;
-  x = clamp(from.x + e.clientX - from.px, 235); y = clamp(from.y + e.clientY - from.py, 105); moves++;
-  dot.style.transform = `translate(${x}px,${y}px)`;
+  if (!held) return;
+  n.move++;
+  x = clamp(x + (e.movementX || e.clientX - lx) * GAIN, 235); y = clamp(y + (e.movementY || e.clientY - ly) * GAIN, 105);
+  lx = e.clientX; ly = e.clientY; dot.style.transform = `translate(${x}px,${y}px)`; show();
 });
 function end() {
-  if (!from) return;
+  if (!held) return;
   back.focus(); // a press on the pad takes the focus off Back
-  from = null; dot.classList.remove('held'); out.textContent = 'Moves felt: ' + moves;
-  if (moves > 3) try {
+  held = false; dot.classList.remove('held'); show();
+  if (n.move > 3) try {
     const r = JSON.parse(localStorage.getItem('lab.results')) || {};
-    r.drag = { ok: true, note: moves + ' moves' }; localStorage.setItem('lab.results', JSON.stringify(r));
+    r.drag = { ok: true, note: n.move + ' moves' }; localStorage.setItem('lab.results', JSON.stringify(r));
   } catch {}
 }
-addEventListener('pointerup', end); addEventListener('pointercancel', end);
+addEventListener('pointerup', () => { n.up++; end(); show(); });
+addEventListener('pointercancel', () => { n.cancel++; end(); show(); });
+addEventListener('keydown', () => { n.key++; show(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) end(); });
 back.focus();
 </script></body></html>

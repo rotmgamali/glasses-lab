@@ -24,7 +24,7 @@ video,canvas{display:block;height:270px;max-width:100%;margin:0 auto 12px;border
 </style>
 </head>
 <body>
-<main id="home"><h1>Glasses Lab</h1><div id="list"></div></main>
+<main id="home"><h1>Glasses Lab 3</h1><div id="list"></div></main>
 <main id="test" hidden><h1 id="title"></h1><p id="out" aria-live="polite"></p><div id="stage"></div></main>
 <script>
 'use strict';
@@ -62,7 +62,7 @@ const tests = {
     const show = () => { say('Seen: ' + [...seen].join(', ')); mark('keys', seen.has('Pinch') && seen.size > 2, [...seen].join(' ')); };
     listen(window, 'keydown', e => { seen.add(e.key); show(); });
   }],
-  drag: ['Pinch and drag', () => { location.href = 'drag.html'; }], // its own page: the glasses send drags only to a page that asks at load
+  drag: ['Pinch and drag', () => { location.href = 'drag.html?v=3'; }], // its own page: the glasses send drags only to a page that asks at load
   words: ['Speak or write words', () => {
     say('Pinch the box, then dictate or write.');
     const box = el('input', { type: 'text', placeholder: 'Your words' });
